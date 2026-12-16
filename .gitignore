@@ -1,0 +1,12 @@
+# Product requirements doc: kept local only, not published
+docs/PRD.md
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+
+# Build output
+/dist/
+/bin/
+/out/

@@ -1,0 +1,55 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DAGGER_VERSION: 0.21.12
+  WOODPECKER_VERSION: 3.21.0
+  DAGGER_NO_NAG: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        run: shellcheck neev-dagger tests/*.sh tests/stub/dagger
+
+  unit:
+    name: fast tests (fake dagger)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tests/unit.sh
+
+  engine:
+    name: real Dagger engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install dagger
+        run: .github/install.sh dagger
+      - run: tests/engine.sh
+
+  woodpecker:
+    name: Woodpecker local backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install dagger and woodpecker-cli
+        run: .github/install.sh dagger woodpecker-cli
+      - run: tests/woodpecker.sh

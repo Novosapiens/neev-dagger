@@ -1,0 +1,12 @@
+# Run by tests/woodpecker.sh with woodpecker-cli exec on the local backend.
+skip_clone: true
+when:
+  event: manual
+steps:
+  - name: fail
+    image: neev-dagger
+    settings:
+      module: tests/module
+      function: fail
+      args:
+        code: 3

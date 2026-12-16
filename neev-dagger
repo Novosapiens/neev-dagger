@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# neev-dagger: a Woodpecker plugin that runs one Dagger function as a step.
+#
+# This is the first, minimal version. It reads Woodpecker's PLUGIN_* settings,
+# builds a `dagger call` command and runs it. See README.md for the settings.
+# Needs: bash, jq and the dagger client on PATH.
+set -euo pipefail
+
+die() {
+  echo "neev-dagger: $*" >&2
+  exit 2
+}
+
+command -v jq >/dev/null 2>&1 || die "jq not found on PATH"
+command -v dagger >/dev/null 2>&1 || die "dagger not found on PATH"
+[[ -n "${PLUGIN_FUNCTION:-}" ]] || die "setting 'function' is required"
+
+# Woodpecker passes a map setting as a JSON object.
+check_map() {
+  jq -e 'type == "object"' >/dev/null 2>&1 <<<"$2" || die "setting '$1' must be a map"
+}
+
+# add_args NAME JSON: each key becomes --key, each value its argument.
+add_args() {
+  local key value
+  check_map "$1" "$2"
+  while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    cmd+=("--$key" "$value")
+  done < <(jq -j 'to_entries[] | "\(.key)\u0000\(.value | tostring)\u0000"' <<<"$2")
+}
+
+# add_secrets NAME JSON: each value moves into its own environment variable and
+# goes to Dagger as env://NAME, so it never appears on a command line or in a log.
+secret_count=0
+add_secrets() {
+  local key value var
+  check_map "$1" "$2"
+  while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+    secret_count=$((secret_count + 1))
+    var="NEEV_DAGGER_SECRET_${secret_count}"
+    export "$var=$value"
+    cmd+=("--$key" "env://$var")
+  done < <(jq -j 'to_entries[] | "\(.key)\u0000\(.value | tostring)\u0000"' <<<"$2")
+}
+
+cmd=(dagger --progress plain "${PLUGIN_VERBOSITY:--vv}")
+[[ -n "${PLUGIN_MODULE:-}" ]] && cmd+=(-m "$PLUGIN_MODULE")
+cmd+=(call)
+
+# The constructor's arguments come before the function.
+[[ -n "${PLUGIN_MODULE_ARGS:-}" ]] && add_args module_args "$PLUGIN_MODULE_ARGS"
+[[ -n "${PLUGIN_MODULE_SECRETS:-}" ]] && add_secrets module_secrets "$PLUGIN_MODULE_SECRETS"
+
+# `function` may be a chain ("lint-results export"): the first word takes the
+# arguments, the rest follow them.
+read -r -a chain <<<"$PLUGIN_FUNCTION"
+cmd+=("${chain[0]}")
+[[ -n "${PLUGIN_ARGS:-}" ]] && add_args args "$PLUGIN_ARGS"
+[[ -n "${PLUGIN_SECRETS:-}" ]] && add_secrets secrets "$PLUGIN_SECRETS"
+cmd+=("${chain[@]:1}")
+
+if [[ -n "${PLUGIN_EXPORT:-}" ]]; then cmd+=(export --path "$PLUGIN_EXPORT"); fi
+unset PLUGIN_SECRETS PLUGIN_MODULE_SECRETS
+
+# can_connect HOST PORT SECONDS: whether a TCP connection opens in time.
+can_connect() {
+  (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null &
+  local probe=$! waited=0
+  while kill -0 "$probe" 2>/dev/null; do
+    if ((waited >= $3 * 10)); then
+      kill "$probe" 2>/dev/null
+      wait "$probe" 2>/dev/null
+      return 1
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  wait "$probe"
+}
+
+if [[ -n "${PLUGIN_ENGINE:-}" ]]; then
+  export _EXPERIMENTAL_DAGGER_RUNNER_HOST="$PLUGIN_ENGINE"
+  echo "neev-dagger: using engine $PLUGIN_ENGINE"
+  # dagger keeps retrying an engine it can't reach for minutes. For a tcp://
+  # engine, fail fast instead.
+  if [[ "$PLUGIN_ENGINE" =~ ^tcp://([^:/]+):([0-9]+) ]]; then
+    engine_host="${BASH_REMATCH[1]}" engine_port="${BASH_REMATCH[2]}"
+    connect_timeout="${PLUGIN_ENGINE_CONNECT_TIMEOUT:-30}"
+    [[ "$connect_timeout" =~ ^[0-9]+$ ]] || die "setting 'engine_connect_timeout' must be a number of seconds"
+    can_connect "$engine_host" "$engine_port" "$connect_timeout" ||
+      die "engine $PLUGIN_ENGINE not reachable within ${connect_timeout}s"
+  fi
+fi
+
+echo "neev-dagger: ${cmd[*]}"
+
+# Run dagger as a child and pass a cancel or timeout on to it, so it never
+# outlives the step.
+dagger_pid=""
+stop() {
+  if [[ -n "$dagger_pid" ]]; then
+    kill -TERM "$dagger_pid" 2>/dev/null || true
+    wait "$dagger_pid" 2>/dev/null || true
+  fi
+  exit 143
+}
+trap stop TERM INT HUP
+
+"${cmd[@]}" &
+dagger_pid=$!
+status=0
+wait "$dagger_pid" || status=$?
+dagger_pid=""
+
+if [[ $status -ne 0 ]]; then
+  if [[ -n "${PLUGIN_ENGINE:-}" ]]; then
+    echo "neev-dagger: dagger failed with status $status (engine: $PLUGIN_ENGINE)" >&2
+  else
+    echo "neev-dagger: dagger failed with status $status" >&2
+  fi
+  exit "$status"
+fi
+
+# exit_code_file: a file in the exported folder whose number is the step's status.
+if [[ -n "${PLUGIN_EXIT_CODE_FILE:-}" ]]; then
+  [[ -n "${PLUGIN_EXPORT:-}" ]] || die "setting 'exit_code_file' needs 'export'"
+  file="$PLUGIN_EXPORT/$PLUGIN_EXIT_CODE_FILE"
+  [[ -f "$file" ]] || die "exit code file not found: $file"
+  code="$(tr -d '[:space:]' <"$file")"
+  [[ "$code" =~ ^[0-9]+$ ]] || die "exit code file holds no number: $file"
+  echo "neev-dagger: status from $file: $code"
+  exit "$code"
+fi

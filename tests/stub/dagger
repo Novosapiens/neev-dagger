@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# A fake dagger client for the fast tests. It records how it was called and
+# behaves as the STUB_* variables say.
+#   STUB_LOG    file: one argument per line, then "--", then the env:// values it can see
+#   STUB_EXIT   exit status (default 0)
+#   STUB_SLEEP  seconds to sleep first; its pid is written to $STUB_LOG.pid
+#   STUB_EXIT_CODE  with an `export --path P` call, write P/exit-code holding this
+set -u
+log="${STUB_LOG:?STUB_LOG not set}"
+printf '%s\n' "$@" >"$log"
+echo "--" >>"$log"
+prev="" path=""
+for a in "$@"; do
+  case "$a" in env://*) v="${a#env://}"; echo "$v=${!v-<unset>}" >>"$log" ;; esac
+  [[ "$prev" == "--path" ]] && path="$a"
+  prev="$a"
+done
+echo "RUNNER_HOST=${_EXPERIMENTAL_DAGGER_RUNNER_HOST-<unset>}" >>"$log"
+echo "PLUGIN_SECRETS=${PLUGIN_SECRETS-<unset>}" >>"$log"
+echo "stub dagger output"
+if [[ -n "${STUB_SLEEP:-}" ]]; then
+  echo $$ >"$log.pid"
+  sleep "$STUB_SLEEP" &
+  sleeper=$!
+  trap 'kill "$sleeper" 2>/dev/null; exit 143' TERM INT HUP
+  wait "$sleeper"
+fi
+if [[ -n "${STUB_EXIT_CODE:-}" && -n "$path" ]]; then
+  mkdir -p "$path" && echo "$STUB_EXIT_CODE" >"$path/exit-code"
+fi
+exit "${STUB_EXIT:-0}"

@@ -1,0 +1,10 @@
+# Run by tests/woodpecker.sh with woodpecker-cli exec on the local backend.
+skip_clone: true
+when:
+  event: manual
+steps:
+  # Run with a fake dagger that sleeps, and woodpecker-cli exec --timeout.
+  - name: slow
+    image: neev-dagger
+    settings:
+      function: hello

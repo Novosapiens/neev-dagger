@@ -1,0 +1,19 @@
+# Run by tests/woodpecker.sh with woodpecker-cli exec on the local backend.
+skip_clone: true
+when:
+  event: manual
+steps:
+  - name: report
+    image: neev-dagger
+    settings:
+      module: tests/module
+      function: report
+      args:
+        code: 0
+      export: out/report
+      exit_code_file: exit-code
+  - name: check-export
+    image: bash
+    commands:
+      - test "$(cat out/report/result.txt)" = report
+      - rm -rf out

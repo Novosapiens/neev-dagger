@@ -2,7 +2,25 @@
 
 A [Woodpecker CI](https://woodpecker-ci.org) plugin that runs one [Dagger](https://dagger.io) function as a pipeline step. Every detail of the call is written in the workflow file.
 
-> **Status:** early. A first version, a Bash script (`neev-dagger`), works and is tested on Woodpecker's local backend. The container image for the Docker backend is not built yet. Settings may change.
+> **Archived on 23 December 2026.** This plugin is not maintained and was never used in a real pipeline. The rest of this README describes it as it stood.
+
+## Why it is archived
+
+neev-dagger was started on 16 December 2026 for the CI of Neev, the project it is named after. It comes from the time when we wanted Dagger at the centre of that CI: all the work of a step would be one Dagger function, and a Woodpecker step would be a thin call into it. This plugin was that thin call.
+
+The idea didn't hold up. Dagger alone couldn't carry the CI, so Woodpecker became its master, and a real step came to need more around its `dagger call` than a bridge that "does nothing else" can give:
+
+- a checkout kept between runs, so the engine is sent only the commits it lacks;
+- a cap on how many of the engine's cores and how much of its memory the steps take at once;
+- the step's settings handed to the function, and a check afterwards that the step ran what its workflow says.
+
+That work stayed in Neev's own step code, so the plugin was never put into a workflow.
+
+The goal behind it, a workflow file you can read without opening scripts, was met another way. [Naqsha](https://github.com/Novosapiens/naqsha) is a Woodpecker plugin where each workflow's first step says what its steps do and what they need: config files, secrets, services, the machine.
+
+What was built: the Bash script for Woodpecker's local backend, and its tests. What was not: the container image for the Docker and Kubernetes backends, and the `retry_lost_session` setting.
+
+The code is left as it was, for anyone who wants a starting point for running Dagger functions from Woodpecker.
 
 ## Why
 
